@@ -1,174 +1,126 @@
-from datetime import date, datetime
+from datetime import datetime
+from io import BytesIO
+import json
+import os
+import sqlite3
+import openpyxl
 import pandas as pd
-import streamlit as st
 
-from storage_engine import (
-    export_filled_workbook,
-    init_backend,
-    load_entries,
-    next_oc_no,
-    next_quotation_no,
-    save_entry,
-)
-
-st.set_page_config(page_title="Winsquare Filling Dashboard", page_icon="📝", layout="wide")
-init_backend()
+DATA_DIR = "data"
+JSON_STORE_PATH = os.path.join(DATA_DIR, "assignment_store.json")
+DB_STORE_PATH = os.path.join(DATA_DIR, "assignment_store.db")
 
 
-def get_indian_fy(ref_date: date | None = None) -> str:
-    d = ref_date or datetime.now().date()
-    start_year = d.year if d.month >= 4 else d.year - 1
-    return f"{start_year % 100:02d}-{(start_year + 1) % 100:02d}"
+def init_backend() -> None:
+    os.makedirs(DATA_DIR, exist_ok=True)
+    with sqlite3.connect(DB_STORE_PATH) as conn:
+        conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS entries (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                entry_type TEXT NOT NULL,
+                fy TEXT NOT NULL,
+                created_at TEXT NOT NULL,
+                payload_json TEXT NOT NULL
+            )
+            """
+        )
+        conn.commit()
+    if not os.path.exists(JSON_STORE_PATH):
+        with open(JSON_STORE_PATH, "w", encoding="utf-8") as f:
+            json.dump({"quotations": [], "ocs": [], "glass_pi": []}, f, indent=2)
 
 
-def get_fy_options(count: int = 4) -> list[str]:
-    d = datetime.now().date()
-    base = d.year if d.month >= 4 else d.year - 1
-    return [f"{(base + i) % 100:02d}-{(base + i + 1) % 100:02d}" for i in range(count)]
+def _sync_json_from_db(conn: sqlite3.Connection) -> dict:
+    rows = conn.execute(
+        "SELECT id, entry_type, fy, created_at, payload_json FROM entries ORDER BY id DESC"
+    ).fetchall()
+    store = {"quotations": [], "ocs": [], "glass_pi": []}
+    bucket_map = {
+        "QUOTATION": "quotations",
+        "OC": "ocs",
+        "GLASS_PI": "glass_pi",
+    }
+    for row_id, entry_type, fy, created_at, payload_json in rows:
+        item = json.loads(payload_json)
+        item["_id"] = row_id
+        item["_fy"] = fy
+        item["_saved_at"] = created_at
+        key = bucket_map.get(entry_type, "quotations")
+        store[key].append(item)
+
+    with open(JSON_STORE_PATH, "w", encoding="utf-8") as f:
+        json.dump(store, f, indent=2)
+    return store
 
 
-auto_fy = get_indian_fy()
-fy_options = get_fy_options(4)
+def save_entry(entry_type: str, fy: str, payload: dict) -> int:
+    init_backend()
+    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    with sqlite3.connect(DB_STORE_PATH) as conn:
+        cur = conn.execute(
+            "INSERT INTO entries (entry_type, fy, created_at, payload_json) VALUES (?, ?, ?, ?)",
+            (entry_type, fy, now_str, json.dumps(payload)),
+        )
+        conn.commit()
+        _sync_json_from_db(conn)
+        return int(cur.lastrowid)
 
-st.title("📝 Winsquare Assignment Filling Dashboard")
-st.caption(f"Auto-predicted Indian FY: **{auto_fy}** • Auto-saves to SQLite + JSON backend")
 
-top_l, top_r = st.columns([1.2, 2.8])
-with top_l:
-    active_fy = st.selectbox("Active FY", fy_options, index=0)
-with top_r:
-    template_file = st.file_uploader("Optional Base Template (.xlsx) for Export", type=["xlsx"])
+def load_entries() -> dict:
+    init_backend()
+    with sqlite3.connect(DB_STORE_PATH) as conn:
+        return _sync_json_from_db(conn)
 
-store = load_entries()
 
-k1, k2, k3 = st.columns(3)
-k1.metric("Quotations Saved", len(store["quotations"]))
-k2.metric("OC Entries Saved", len(store["ocs"]))
-k3.metric("Glass / PI Saved", len(store["glass_pi"]))
+def next_quotation_no(store: dict, sheet_code: str, fy: str, base_start: int = 101) -> int:
+    nums = [base_start - 1]
+    for item in store.get("quotations", []):
+        if item.get("sheet") == sheet_code and item.get("_fy") == fy:
+            try:
+                nums.append(int(item.get("qno", 0)))
+            except (TypeError, ValueError):
+                pass
+    return max(nums) + 1
 
-tab_q, tab_oc, tab_g, tab_records = st.tabs(
-    ["📄 Quotation Entry", "🏭 OC Entry", "🪟 Glass & PI Entry", "📚 Backend Records & Export"]
-)
 
-with tab_q:
-    q_sheet = st.selectbox("Quotation Sheet", ["Q-KOEM", "Q-GEN", "Q-ALU", "Q-WIND", "Q-JINWIN"])
-    suggested_qno = next_quotation_no(store, q_sheet, active_fy, base_start=101)
-    with st.form("quotation_form", clear_on_submit=True):
-        c1, c2, c3, c4 = st.columns(4)
-        qno = c1.number_input("QNO", min_value=1, value=suggested_qno, step=1)
-        client_name = c2.text_input("Client Name")
-        salesperson = c3.selectbox("Salesperson", ["DEEPAK", "DHIRAJ", "AKASH", "MAYUR", "SURYABHAN", "ROHIT"])
-        order_type = c4.selectbox("Order Type", ["RETAIL", "PROJECT"])
+def next_oc_no(store: dict, profile: str, fy: str, base_start: int = 1) -> int:
+    nums = [base_start - 1]
+    for item in store.get("ocs", []):
+        if item.get("profile") == profile and item.get("_fy") == fy:
+            try:
+                nums.append(int(item.get("oc_no", 0)))
+            except (TypeError, ValueError):
+                pass
+    return max(nums) + 1
 
-        c5, c6, c7 = st.columns(3)
-        sqft = c5.number_input("SQFT", min_value=0.0, step=1.0)
-        basic_value = c6.number_input("Basic Value", min_value=0.0, step=1000.0)
-        status = c7.selectbox("Status", ["PENDING", "DONE", "REVISED"])
 
-        if st.form_submit_button("Auto-Save Quotation", type="primary"):
-            if not client_name.strip():
-                st.error("Client Name required.")
-            else:
-                row_id = save_entry(
-                    "QUOTATION",
-                    active_fy,
-                    {
-                        "sheet": q_sheet,
-                        "qno": int(qno),
-                        "client_name": client_name.strip().upper(),
-                        "salesperson": salesperson,
-                        "order_type": order_type,
-                        "sqft": float(sqft),
-                        "basic_value": float(basic_value),
-                        "status": status,
-                    },
-                )
-                st.success(f"Saved Quotation #{row_id} ({q_sheet} / {active_fy}) to backend.")
-                st.rerun()
+def export_filled_workbook(store: dict, template_bytes: bytes | None = None) -> bytes:
+    if template_bytes:
+        wb = openpyxl.load_workbook(BytesIO(template_bytes), data_only=False)
+    else:
+        wb = openpyxl.Workbook()
+        wb.remove(wb.active)
 
-with tab_oc:
-    oc_profile = st.selectbox("Profile", ["KOEM", "ALU", "GEN", "WIND"])
-    suggested_oc = next_oc_no(store, oc_profile, active_fy, base_start=1)
-    with st.form("oc_form", clear_on_submit=True):
-        c1, c2, c3, c4 = st.columns(4)
-        oc_no = c1.number_input("OC NO#", min_value=1, value=suggested_oc, step=1)
-        lot_no = c2.text_input("LOT NO#", value="N/A")
-        client_name = c3.text_input("Client Name")
-        oc_sqft = c4.number_input("OC SQFT", min_value=0.0, step=1.0)
+    def _append_rows(sheet_name: str, headers: list[str], records: list[dict]) -> None:
+        if sheet_name in wb.sheetnames:
+            ws = wb[sheet_name]
+        else:
+            ws = wb.create_sheet(title=sheet_name)
+            ws.append(headers)
 
-        c5, c6 = st.columns(2)
-        ref_q = c5.text_input("Reference Quotation")
-        remarks = c6.text_input("Remarks", value="N/A")
+        for rec in reversed(records):
+            ws.append([rec.get(h, "") for h in headers])
 
-        if st.form_submit_button("Auto-Save OC", type="primary"):
-            if not client_name.strip():
-                st.error("Client Name required.")
-            else:
-                row_id = save_entry(
-                    "OC",
-                    active_fy,
-                    {
-                        "profile": oc_profile,
-                        "oc_no": int(oc_no),
-                        "lot_no": lot_no.strip() or "N/A",
-                        "client_name": client_name.strip().upper(),
-                        "oc_sqft": float(oc_sqft),
-                        "reference_quotation": ref_q.strip(),
-                        "remarks": remarks.strip(),
-                    },
-                )
-                st.success(f"Saved OC #{row_id} ({oc_profile} / {active_fy}) to backend.")
-                st.rerun()
+    q_headers = ["_fy", "sheet", "qno", "client_name", "salesperson", "order_type", "sqft", "basic_value", "status", "_saved_at"]
+    oc_headers = ["_fy", "profile", "oc_no", "lot_no", "client_name", "oc_sqft", "reference_quotation", "remarks", "_saved_at"]
+    g_headers = ["_fy", "oc_ref", "client_name", "glass_details", "order_qty", "pi_no", "pi_qty", "status", "_saved_at"]
 
-with tab_g:
-    with st.form("glass_form", clear_on_submit=True):
-        c1, c2, c3, c4 = st.columns(4)
-        oc_ref = c1.text_input("OC Key (e.g. KOEM-27-28/1/N/A)")
-        client_name = c2.text_input("Client Name")
-        glass_details = c3.text_input("Glass Details (e.g. 6 MM THGN - 4)")
-        order_qty = c4.number_input("Order Qty", min_value=0, step=1)
+    _append_rows("Q-KOEM", q_headers, [r for r in store["quotations"] if r.get("sheet") == "Q-KOEM"])
+    _append_rows("Q-GEN", q_headers, [r for r in store["quotations"] if r.get("sheet") == "Q-GEN"])
+    _append_rows("OC-UPVC", oc_headers, [r for r in store["ocs"] if r.get("profile") != "ALU"])
+    _append_rows("GLASS", g_headers, store["glass_pi"])
 
-        c5, c6, c7 = st.columns(3)
-        pi_no = c5.text_input("PI No", value="NOT ORDERED")
-        pi_qty = c6.number_input("PI Qty", min_value=0, step=1)
-        status = c7.selectbox("Status", ["PENDING", "VERIFIED", "MISMATCH"])
-
-        if st.form_submit_button("Auto-Save Glass / PI", type="primary"):
-            if not oc_ref.strip():
-                st.error("OC Key required.")
-            else:
-                row_id = save_entry(
-                    "GLASS_PI",
-                    active_fy,
-                    {
-                        "oc_ref": oc_ref.strip().upper(),
-                        "client_name": client_name.strip().upper(),
-                        "glass_details": glass_details.strip(),
-                        "order_qty": int(order_qty),
-                        "pi_no": pi_no.strip(),
-                        "pi_qty": int(pi_qty),
-                        "status": status,
-                    },
-                )
-                st.success(f"Saved Glass/PI #{row_id} ({active_fy}) to backend.")
-                st.rerun()
-
-with tab_records:
-    st.subheader("Quotations")
-    st.dataframe(pd.DataFrame(store["quotations"]), use_container_width=True, hide_index=True)
-
-    st.subheader("OC Entries")
-    st.dataframe(pd.DataFrame(store["ocs"]), use_container_width=True, hide_index=True)
-
-    st.subheader("Glass & PI Entries")
-    st.dataframe(pd.DataFrame(store["glass_pi"]), use_container_width=True, hide_index=True)
-
-    tpl_bytes = template_file.getvalue() if template_file else None
-    exported_xlsx = export_filled_workbook(store, template_bytes=tpl_bytes)
-    st.download_button(
-        label=f"⬇️ Export Filled Workbook (FY {active_fy})",
-        data=exported_xlsx,
-        file_name=f"ASSIGNMENT SHEET (FY {active_fy})_FILLED.xlsx",
-        mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        type="primary",
-    )
+    out = BytesIO()
+    wb.save(out)
+    return out.getvalue()
