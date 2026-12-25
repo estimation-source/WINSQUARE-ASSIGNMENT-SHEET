@@ -69,9 +69,13 @@ path_exists = bool(clean_lan_path) and os.path.exists(clean_lan_path)
 locked_now = path_exists and is_excel_locked(clean_lan_path)
 
 if locked_now:
-    st.warning("Excel lock detected (`~$`). Entries are saved to SQLite; click **Sync Pending to LAN Now** after closing Excel.")
+    st.warning(
+        "Excel lock detected (`~$`). Entries are saved to SQLite; click **Sync Pending to LAN Now** after closing Excel."
+    )
 elif not path_exists:
-    st.info("Enter a valid local/LAN `.xlsx` path above for zero-download auto-store (fallback upload below still works).")
+    st.info(
+        "Enter a valid local/LAN `.xlsx` path above for zero-download auto-store (fallback upload below still works)."
+    )
 
 # ============================================================
 # CLICKABLE COLORED SHEET TAB STRIP (KEY-SCOPED CSS)
@@ -123,13 +127,16 @@ def persist_and_sync(sheet_name: str, cells: dict) -> None:
         ok, msg = sync_entry_to_lan_workbook(
             target_path=clean_lan_path,
             entries=refreshed,
-            source_fy=source_fy.strip() or None,
-            target_fy=active_fy.strip() or None,
+            source_fy=(source_fy or "").strip() or None,
+            target_fy=(active_fy or "").strip() or None,
             make_backup=True,
         )
         st.session_state.last_sync_status = ("success" if ok else "warning", msg)
     else:
-        st.session_state.last_sync_status = ("info", "Saved to SQLite backend (LAN auto-write off or path missing).")
+        st.session_state.last_sync_status = (
+            "info",
+            "Saved to SQLite backend (LAN auto-write off or path missing).",
+        )
 
 
 if st.session_state.last_sync_status:
@@ -145,8 +152,8 @@ with k3:
         ok, msg = sync_entry_to_lan_workbook(
             target_path=clean_lan_path,
             entries=all_entries,
-            source_fy=source_fy.strip() or None,
-            target_fy=active_fy.strip() or None,
+            source_fy=(source_fy or "").strip() or None,
+            target_fy=(active_fy or "").strip() or None,
             make_backup=True,
         )
         st.session_state.last_sync_status = ("success" if ok else "warning", msg)
@@ -156,14 +163,18 @@ with k3:
 # ENTRY FORMS (EXACT COLUMN MAPPING)
 # ============================================================
 if selected_sheet in ("Q-KOEM", "Q-PROM", "Q-GEN"):
-    default_profile = "KOEM" if selected_sheet == "Q-KOEM" else ("PROM" if selected_sheet == "Q-PROM" else "PLEATED")
+    default_profile = (
+        "KOEM" if selected_sheet == "Q-KOEM" else ("PROM" if selected_sheet == "Q-PROM" else "PLEATED")
+    )
     prefix = "Q-UK" if selected_sheet == "Q-KOEM" else ("Q-PR" if selected_sheet == "Q-PROM" else "Q-GEN")
     with st.form(f"form_{selected_sheet}", clear_on_submit=True):
         c1, c2, c3, c4 = st.columns(4)
         srno = c1.number_input("SRNO (A)", min_value=1, value=len(sheet_entries) + 1)
         profile = c2.text_input("PROFILE (B)", value=default_profile)
         order_type = c3.selectbox("ORDER TYPE (D)", ["RETAIL", "PROJECT"])
-        salesperson = c4.selectbox("SALESPERSON (E)", ["DEEPAK", "DHIRAJ", "AKASH", "MAYUR", "SURYABHAN", "ROHIT"])
+        salesperson = c4.selectbox(
+            "SALESPERSON (E)", ["DEEPAK", "DHIRAJ", "AKASH", "MAYUR", "SURYABHAN", "ROHIT"]
+        )
         c5, c6, c7, c8 = st.columns(4)
         client_name = c5.text_input("CLIENT NAME (F)")
         mp = c6.number_input("MP (H)", min_value=0.0, max_value=2.0, value=0.75, step=0.05)
@@ -182,12 +193,23 @@ if selected_sheet in ("Q-KOEM", "Q-PROM", "Q-GEN"):
                 persist_and_sync(
                     selected_sheet,
                     {
-                        "A": int(srno), "B": profile.strip().upper(), "C": "REFERENCE",
-                        "D": order_type, "E": salesperson, "F": client_name.strip().upper(),
-                        "H": float(mp), "J": float(labor), "K": 0, "L": today_iso,
-                        "N": status, "P": active_fy,
+                        "A": int(srno),
+                        "B": profile.strip().upper(),
+                        "C": "REFERENCE",
+                        "D": order_type,
+                        "E": salesperson,
+                        "F": client_name.strip().upper(),
+                        "H": float(mp),
+                        "J": float(labor),
+                        "K": 0,
+                        "L": today_iso,
+                        "N": status,
+                        "P": active_fy,
                         "Q": f"{q_file.strip()} {client_name.strip().upper()}".strip(),
-                        "W": float(sqft), "X": float(basic_val), "Y": 0, "AB": 18,
+                        "W": float(sqft),
+                        "X": float(basic_val),
+                        "Y": 0,
+                        "AB": 18,
                     },
                 )
                 st.rerun()
@@ -199,14 +221,23 @@ elif selected_sheet == "Q-KICH":
         client_name = c2.text_input("CLIENT NAME (F)")
         salesperson = c3.selectbox("SALES PERSON (E)", ["DEEPAK", "DHIRAJ", "AKASH", "MAYUR"])
         rng_ft = c4.number_input("RNG FT (V)", min_value=0.0, step=1.0)
-        basic_val = st.number_input("BASIC VALUE (W)", min_value=0.0, step=1000.0)
+        basic_val = c5_val = st.number_input("BASIC VALUE (W)", min_value=0.0, step=1000.0)
         if st.form_submit_button("Auto-Store to Q-KICH", type="primary"):
             if not client_name.strip():
                 st.error("Client Name is required.")
             else:
                 persist_and_sync(
                     "Q-KICH",
-                    {"A": int(srno), "B": "KICH", "D": "RETAIL", "E": salesperson, "F": client_name.strip().upper(), "O": active_fy, "V": float(rng_ft), "W": float(basic_val)},
+                    {
+                        "A": int(srno),
+                        "B": "KICH",
+                        "D": "RETAIL",
+                        "E": salesperson,
+                        "F": client_name.strip().upper(),
+                        "O": active_fy,
+                        "V": float(rng_ft),
+                        "W": float(basic_val),
+                    },
                 )
                 st.rerun()
 
@@ -232,7 +263,20 @@ elif selected_sheet in ("OC-UPVC", "OC-ALUMINIUM"):
             else:
                 persist_and_sync(
                     selected_sheet,
-                    {"A": int(srno), "B": profile.strip().upper(), "C": oc_type, "D": mp, "E": client_name.strip().upper(), "F": active_fy, "G": int(oc_no), "H": lot_no.strip() or "N/A", "I": float(oc_sqft), "J": int(oc_no), "V": ref_q.strip(), "X": cluster},
+                    {
+                        "A": int(srno),
+                        "B": profile.strip().upper(),
+                        "C": oc_type,
+                        "D": mp,
+                        "E": client_name.strip().upper(),
+                        "F": active_fy,
+                        "G": int(oc_no),
+                        "H": lot_no.strip() or "N/A",
+                        "I": float(oc_sqft),
+                        "J": int(oc_no),
+                        "V": ref_q.strip(),
+                        "X": cluster,
+                    },
                 )
                 st.rerun()
 
@@ -257,7 +301,20 @@ elif selected_sheet == "GLASS":
             else:
                 persist_and_sync(
                     "GLASS",
-                    {"A": int(srno), "C": profile.strip().upper(), "D": "RETAIL", "F": client_name.strip().upper(), "G": active_fy, "H": int(oc_no), "I": lot_no.strip() or "N/A", "K": glass_details.strip(), "O": int(order_qty), "S": pi_file.strip(), "U": int(pi_qty), "Y": status},
+                    {
+                        "A": int(srno),
+                        "C": profile.strip().upper(),
+                        "D": "RETAIL",
+                        "F": client_name.strip().upper(),
+                        "G": active_fy,
+                        "H": int(oc_no),
+                        "I": lot_no.strip() or "N/A",
+                        "K": glass_details.strip(),
+                        "O": int(order_qty),
+                        "S": pi_file.strip(),
+                        "U": int(pi_qty),
+                        "Y": status,
+                    },
                 )
                 st.rerun()
 
@@ -268,12 +325,21 @@ elif selected_sheet in ("PLT MESH", "HARDWARE"):
         salesperson = c2.selectbox("SALES PERSON (E)", ["Mayur", "Dhiraj", "Deepak", "Akash"])
         client_name = c3.text_input("CLIENT NAME (F)")
         qty = c4.number_input("QTY (K)", min_value=0, step=1)
-        ref_no = st.text_input("PO NO (O)" if selected_sheet == "PLT MESH" else "PI NO (P)", value="NOT ORDERED")
+        ref_no = st.text_input(
+            "PO NO (O)" if selected_sheet == "PLT MESH" else "PI NO (P)",
+            value="NOT ORDERED",
+        )
         if st.form_submit_button(f"Auto-Store to {selected_sheet}", type="primary"):
             if not client_name.strip():
                 st.error("Client Name is required.")
             else:
-                cells = {"A": int(srno), "E": salesperson, "F": client_name.strip().upper(), "G": active_fy, "K": int(qty)}
+                cells = {
+                    "A": int(srno),
+                    "E": salesperson,
+                    "F": client_name.strip().upper(),
+                    "G": active_fy,
+                    "K": int(qty),
+                }
                 cells["O" if selected_sheet == "PLT MESH" else "P"] = ref_no.strip()
                 persist_and_sync(selected_sheet, cells)
                 st.rerun()
@@ -291,7 +357,12 @@ else:
             else:
                 persist_and_sync(
                     "GLASS RATE",
-                    {"A": spec.strip().upper(), "B": rate.strip(), "C": float(retail_sqft), "D": float(proj_sqft)},
+                    {
+                        "A": spec.strip().upper(),
+                        "B": rate.strip(),
+                        "C": float(retail_sqft),
+                        "D": float(proj_sqft),
+                    },
                 )
                 st.rerun()
 
@@ -300,21 +371,27 @@ else:
 # ============================================================
 st.subheader(f"Saved Rows ({selected_sheet})")
 if sheet_entries:
-    preview_rows = [{"id": e["_id"], "fy": e["_fy"], "saved_at": e["_saved_at"], **e.get("cells", {})} for e in sheet_entries]
+    preview_rows = [
+        {"id": e["_id"], "fy": e["_fy"], "saved_at": e["_saved_at"], **e.get("cells", {})}
+        for e in sheet_entries
+    ]
     st.dataframe(pd.DataFrame(preview_rows), use_container_width=True, hide_index=True)
 
 with st.expander("Fallback Manual Upload / Download (If LAN Path Not Reachable)"):
     fallback_tpl = st.file_uploader("Upload Base .xlsx", type=["xlsx"], key="fallback_tpl")
     if fallback_tpl and all_entries:
-        out_bytes = write_entries_to_workbook(
-            template_bytes=fallback_tpl.getvalue(),
-            entries=all_entries,
-            source_fy=source_fy.strip() or None,
-            target_fy=active_fy.strip() or None,
-        )
-        st.download_button(
-            label=f"⬇️ Download ASSIGNMENT SHEET (FY {active_fy}).xlsx",
-            data=out_bytes,
-            file_name=f"ASSIGNMENT SHEET (FY {active_fy})_AUTO_FILLED.xlsx",
-            mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
-        )
+        try:
+            out_bytes = write_entries_to_workbook(
+                template_bytes=fallback_tpl.getvalue(),
+                entries=all_entries,
+                source_fy=(source_fy or "").strip() or None,
+                target_fy=(active_fy or "").strip() or None,
+            )
+            st.download_button(
+                label=f"⬇️ Download ASSIGNMENT SHEET (FY {active_fy}).xlsx",
+                data=out_bytes,
+                file_name=f"ASSIGNMENT SHEET (FY {active_fy})_AUTO_FILLED.xlsx",
+                mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            )
+        except Exception as exc:
+            st.error(f"Export failed: {exc}")
