@@ -55,30 +55,21 @@ with top_3:
     )
 
 # ============================================================
-# CLICKABLE COLORED SHEET TAB STRIP (SCOPED CSS)
+# CLICKABLE COLORED SHEET TAB STRIP (KEY-SCOPED CSS)
 # ============================================================
-st.markdown('<div id="winsquare-sheet-strip-marker"></div>', unsafe_allow_html=True)
-
-css_rules = [
-    """
-    div[data-testid="stElementContainer"]:has(#winsquare-sheet-strip-marker) + div[data-testid="stHorizontalBlock"] {
-        flex-wrap: wrap !important;
-        gap: 6px !important;
-        margin: 6px 0 12px 0 !important;
-    }
-    """
-]
-
-for idx, sheet_name in enumerate(SHEET_TABS, start=1):
+key_css_rules = []
+for sheet_name in SHEET_TABS:
     bg = SHEET_COLORS.get(sheet_name, "#e2e8f0")
     fg = "#ffffff" if sheet_name in ("OC-UPVC", "OC-ALUMINIUM", "Q-KICH") else "#0f172a"
     is_active = st.session_state.active_sheet_tab == sheet_name
-    border = "3px solid #0f172a" if is_active else "1px solid #cbd5e1"
-    shadow = "0 0 0 2px rgba(15, 23, 42, 0.18)" if is_active else "none"
-    css_rules.append(
+    border = "3px solid #0f172a" if is_active else "1px solid #94a3b8"
+    shadow = "0 0 0 2px rgba(15, 23, 42, 0.22)" if is_active else "none"
+    safe_key = f"sheet_btn_{sheet_name.replace(' ', '_')}"
+
+    key_css_rules.append(
         f"""
-        div[data-testid="stElementContainer"]:has(#winsquare-sheet-strip-marker)
-        + div[data-testid="stHorizontalBlock"] > div:nth-child({idx}) button {{
+        div.st-key-{safe_key} button,
+        div[class*="st-key-{safe_key}"] button {{
             background-color: {bg} !important;
             color: {fg} !important;
             border: {border} !important;
@@ -88,15 +79,22 @@ for idx, sheet_name in enumerate(SHEET_TABS, start=1):
             padding: 0.35rem 0.35rem !important;
             white-space: nowrap !important;
         }}
+        div.st-key-{safe_key} button:hover,
+        div[class*="st-key-{safe_key}"] button:hover {{
+            background-color: {bg} !important;
+            color: {fg} !important;
+            filter: brightness(0.95);
+        }}
         """
     )
 
-st.markdown(f"<style>{''.join(css_rules)}</style>", unsafe_allow_html=True)
+st.markdown(f"<style>{''.join(key_css_rules)}</style>", unsafe_allow_html=True)
 
 btn_cols = st.columns(len(SHEET_TABS), gap="small")
 for col, sheet_name in zip(btn_cols, SHEET_TABS):
+    safe_key = f"sheet_btn_{sheet_name.replace(' ', '_')}"
     with col:
-        if st.button(sheet_name, key=f"sheet_btn_{sheet_name}", use_container_width=True):
+        if st.button(sheet_name, key=safe_key, use_container_width=True):
             st.session_state.active_sheet_tab = sheet_name
             st.rerun()
 
