@@ -9,44 +9,106 @@ from excel_writer_engine import (
 )
 from sheet_schemas import SHEET_COLORS, SHEET_TABS
 
-st.set_page_config(page_title="Winsquare Exact Sheet Filling", page_icon="🗂️", layout="wide")
+st.set_page_config(
+    page_title="Winsquare Exact Sheet Filling",
+    page_icon="🗂️",
+    layout="wide",
+)
 
 
-def current_indian_fy() -> str:
-    d = datetime.now().date()
+def current_indian_fy(ref_date: date | None = None) -> str:
+    d = ref_date or datetime.now().date()
     start_year = d.year if d.month >= 4 else d.year - 1
     return f"{start_year % 100:02d}-{(start_year + 1) % 100:02d}"
 
 
+def get_fy_options(count: int = 5, ref_date: date | None = None) -> list[str]:
+    d = ref_date or datetime.now().date()
+    base = d.year if d.month >= 4 else d.year - 1
+    return [f"{(base + i) % 100:02d}-{(base + i + 1) % 100:02d}" for i in range(count)]
+
+
 if "active_sheet_tab" not in st.session_state:
-    st.session_state.active_sheet_tab = "Q-KOEM"
+    st.session_state.active_sheet_tab = SHEET_TABS[0]
 
 auto_fy = current_indian_fy()
+fy_options = get_fy_options(count=5)
+default_fy_idx = fy_options.index("27-28") if "27-28" in fy_options else 0
+
 st.title("🗂️ Winsquare Exact Assignment Sheet Filling Dashboard")
-st.caption(f"Auto FY: **{auto_fy}** • Exact column mapping + formula preservation + auto-store to SQLite & `.xlsx`")
+st.caption(
+    f"Auto FY: **{auto_fy}** • Exact column mapping + formula preservation + auto-store to SQLite & `.xlsx`"
+)
 
-top_l, top_r = st.columns([1.2, 2.8])
-with top_l:
-    active_fy = st.selectbox("FY", [auto_fy, "26-27", "27-28", "28-29"], index=0)
-with top_r:
-    template_file = st.file_uploader("Upload Base ASSIGNMENT SHEET (.xlsx) for Auto-Store Export", type=["xlsx"])
-
-# Colored Sheet Strip (matching your image_f44e2a.png)
-strip_html = "<div style='display:flex;flex-wrap:wrap;gap:6px;margin:8px 0 14px 0;'>"
-for s in SHEET_TABS:
-    bg = SHEET_COLORS.get(s, "#e2e8f0")
-    fg = "#ffffff" if s in ("OC-UPVC", "OC-ALUMINIUM", "Q-KICH") else "#0f172a"
-    border = "3px solid #0f172a" if st.session_state.active_sheet_tab == s else "1px solid #cbd5e1"
-    strip_html += (
-        f"<span style='background:{bg};color:{fg};padding:6px 12px;font-weight:800;"
-        f"font-size:12.5px;border:{border};border-radius:4px;'>{s}</span>"
+# ============================================================
+# FY & BASE TEMPLATE CONTROLS
+# ============================================================
+top_1, top_2, top_3 = st.columns([1.0, 1.0, 2.2])
+with top_1:
+    source_fy = st.text_input("Source FY", value="26-27")
+with top_2:
+    active_fy = st.selectbox("Target / Active FY", fy_options, index=default_fy_idx)
+with top_3:
+    template_file = st.file_uploader(
+        "Upload Base ASSIGNMENT SHEET (.xlsx) for Auto-Store Export",
+        type=["xlsx"],
     )
-strip_html += "</div>"
-st.markdown(strip_html, unsafe_allow_html=True)
 
-selected_sheet = st.selectbox("Select Target Sheet to Fill", SHEET_TABS, index=SHEET_TABS.index(st.session_state.active_sheet_tab))
-st.session_state.active_sheet_tab = selected_sheet
+# ============================================================
+# CLICKABLE COLORED SHEET TAB STRIP (SCOPED CSS)
+# ============================================================
+st.markdown('<div id="winsquare-sheet-strip-marker"></div>', unsafe_allow_html=True)
 
+css_rules = [
+    """
+    div[data-testid="stElementContainer"]:has(#winsquare-sheet-strip-marker) + div[data-testid="stHorizontalBlock"] {
+        flex-wrap: wrap !important;
+        gap: 6px !important;
+        margin: 6px 0 12px 0 !important;
+    }
+    """
+]
+
+for idx, sheet_name in enumerate(SHEET_TABS, start=1):
+    bg = SHEET_COLORS.get(sheet_name, "#e2e8f0")
+    fg = "#ffffff" if sheet_name in ("OC-UPVC", "OC-ALUMINIUM", "Q-KICH") else "#0f172a"
+    is_active = st.session_state.active_sheet_tab == sheet_name
+    border = "3px solid #0f172a" if is_active else "1px solid #cbd5e1"
+    shadow = "0 0 0 2px rgba(15, 23, 42, 0.18)" if is_active else "none"
+    css_rules.append(
+        f"""
+        div[data-testid="stElementContainer"]:has(#winsquare-sheet-strip-marker)
+        + div[data-testid="stHorizontalBlock"] > div:nth-child({idx}) button {{
+            background-color: {bg} !important;
+            color: {fg} !important;
+            border: {border} !important;
+            box-shadow: {shadow} !important;
+            font-weight: 800 !important;
+            font-size: 11.5px !important;
+            padding: 0.35rem 0.35rem !important;
+            white-space: nowrap !important;
+        }}
+        """
+    )
+
+st.markdown(f"<style>{''.join(css_rules)}</style>", unsafe_allow_html=True)
+
+btn_cols = st.columns(len(SHEET_TABS), gap="small")
+for col, sheet_name in zip(btn_cols, SHEET_TABS):
+    with col:
+        if st.button(sheet_name, key=f"sheet_btn_{sheet_name}", use_container_width=True):
+            st.session_state.active_sheet_tab = sheet_name
+            st.rerun()
+
+selected_sheet = st.selectbox(
+    "Select Target Sheet to Fill",
+    SHEET_TABS,
+    key="active_sheet_tab",
+)
+
+# ============================================================
+# LOAD COUNTS & ENTRY FORMS
+# ============================================================
 all_entries = load_sheet_entries()
 sheet_entries = [e for e in all_entries if e["_sheet"] == selected_sheet]
 
@@ -54,16 +116,19 @@ k1, k2 = st.columns(2)
 k1.metric(f"{selected_sheet} Saved Rows", len(sheet_entries))
 k2.metric("Total Saved Rows (All Sheets)", len(all_entries))
 
-# Exact forms per sheet group
 if selected_sheet in ("Q-KOEM", "Q-PROM", "Q-GEN"):
-    default_profile = "KOEM" if selected_sheet == "Q-KOEM" else ("PROM" if selected_sheet == "Q-PROM" else "PLEATED")
+    default_profile = (
+        "KOEM" if selected_sheet == "Q-KOEM" else ("PROM" if selected_sheet == "Q-PROM" else "PLEATED")
+    )
     prefix = "Q-UK" if selected_sheet == "Q-KOEM" else ("Q-PR" if selected_sheet == "Q-PROM" else "Q-GEN")
     with st.form(f"form_{selected_sheet}", clear_on_submit=True):
         c1, c2, c3, c4 = st.columns(4)
         srno = c1.number_input("SRNO (A)", min_value=1, value=len(sheet_entries) + 1)
         profile = c2.text_input("PROFILE (B)", value=default_profile)
         order_type = c3.selectbox("ORDER TYPE (D)", ["RETAIL", "PROJECT"])
-        salesperson = c4.selectbox("SALESPERSON (E)", ["DEEPAK", "DHIRAJ", "AKASH", "MAYUR", "SURYABHAN", "ROHIT"])
+        salesperson = c4.selectbox(
+            "SALESPERSON (E)", ["DEEPAK", "DHIRAJ", "AKASH", "MAYUR", "SURYABHAN", "ROHIT"]
+        )
 
         c5, c6, c7, c8 = st.columns(4)
         client_name = c5.text_input("CLIENT NAME (F)")
@@ -119,23 +184,27 @@ elif selected_sheet == "Q-KICH":
         rng_ft = c4.number_input("RNG FT (V)", min_value=0.0, step=1.0)
         basic_val = st.number_input("BASIC VALUE (W)", min_value=0.0, step=1000.0)
         if st.form_submit_button("Auto-Save to Q-KICH", type="primary"):
-            save_sheet_entry(
-                "Q-KICH",
-                active_fy,
-                {
-                    "cells": {
-                        "A": int(srno),
-                        "B": "KICH",
-                        "D": "RETAIL",
-                        "E": salesperson,
-                        "F": client_name.strip().upper(),
-                        "O": active_fy,
-                        "V": float(rng_ft),
-                        "W": float(basic_val),
-                    }
-                },
-            )
-            st.rerun()
+            if not client_name.strip():
+                st.error("Client Name is required.")
+            else:
+                save_sheet_entry(
+                    "Q-KICH",
+                    active_fy,
+                    {
+                        "cells": {
+                            "A": int(srno),
+                            "B": "KICH",
+                            "D": "RETAIL",
+                            "E": salesperson,
+                            "F": client_name.strip().upper(),
+                            "O": active_fy,
+                            "V": float(rng_ft),
+                            "W": float(basic_val),
+                        }
+                    },
+                )
+                st.success(f"Saved to Q-KICH ({active_fy}).")
+                st.rerun()
 
 elif selected_sheet in ("OC-UPVC", "OC-ALUMINIUM"):
     default_prof = "KOEM" if selected_sheet == "OC-UPVC" else "ALU"
@@ -157,27 +226,31 @@ elif selected_sheet in ("OC-UPVC", "OC-ALUMINIUM"):
         cluster = c10.selectbox("CLUSTER DIVISION (X)", ["PMC", "PCMC", "OUTSTATION"])
 
         if st.form_submit_button(f"Auto-Save to {selected_sheet}", type="primary"):
-            save_sheet_entry(
-                selected_sheet,
-                active_fy,
-                {
-                    "cells": {
-                        "A": int(srno),
-                        "B": profile.strip().upper(),
-                        "C": oc_type,
-                        "D": mp,
-                        "E": client_name.strip().upper(),
-                        "F": active_fy,
-                        "G": int(oc_no),
-                        "H": lot_no.strip() or "N/A",
-                        "I": float(oc_sqft),
-                        "J": int(oc_no),
-                        "V": ref_q.strip(),
-                        "X": cluster,
-                    }
-                },
-            )
-            st.rerun()
+            if not client_name.strip():
+                st.error("Client Name is required.")
+            else:
+                save_sheet_entry(
+                    selected_sheet,
+                    active_fy,
+                    {
+                        "cells": {
+                            "A": int(srno),
+                            "B": profile.strip().upper(),
+                            "C": oc_type,
+                            "D": mp,
+                            "E": client_name.strip().upper(),
+                            "F": active_fy,
+                            "G": int(oc_no),
+                            "H": lot_no.strip() or "N/A",
+                            "I": float(oc_sqft),
+                            "J": int(oc_no),
+                            "V": ref_q.strip(),
+                            "X": cluster,
+                        }
+                    },
+                )
+                st.success(f"Saved to {selected_sheet} ({active_fy}).")
+                st.rerun()
 
 elif selected_sheet == "GLASS":
     with st.form("form_glass", clear_on_submit=True):
@@ -198,27 +271,31 @@ elif selected_sheet == "GLASS":
         status = c10.selectbox("STATUS (Y)", ["PENDING", "DONE", "MISMATCH"])
 
         if st.form_submit_button("Auto-Save to GLASS", type="primary"):
-            save_sheet_entry(
-                "GLASS",
-                active_fy,
-                {
-                    "cells": {
-                        "A": int(srno),
-                        "C": profile.strip().upper(),
-                        "D": "RETAIL",
-                        "F": client_name.strip().upper(),
-                        "G": active_fy,
-                        "H": int(oc_no),
-                        "I": lot_no.strip() or "N/A",
-                        "K": glass_details.strip(),
-                        "O": int(order_qty),
-                        "S": pi_file.strip(),
-                        "U": int(pi_qty),
-                        "Y": status,
-                    }
-                },
-            )
-            st.rerun()
+            if not client_name.strip():
+                st.error("Client Name is required.")
+            else:
+                save_sheet_entry(
+                    "GLASS",
+                    active_fy,
+                    {
+                        "cells": {
+                            "A": int(srno),
+                            "C": profile.strip().upper(),
+                            "D": "RETAIL",
+                            "F": client_name.strip().upper(),
+                            "G": active_fy,
+                            "H": int(oc_no),
+                            "I": lot_no.strip() or "N/A",
+                            "K": glass_details.strip(),
+                            "O": int(order_qty),
+                            "S": pi_file.strip(),
+                            "U": int(pi_qty),
+                            "Y": status,
+                        }
+                    },
+                )
+                st.success(f"Saved to GLASS ({active_fy}).")
+                st.rerun()
 
 elif selected_sheet in ("PLT MESH", "HARDWARE"):
     with st.form(f"form_{selected_sheet}", clear_on_submit=True):
@@ -227,12 +304,25 @@ elif selected_sheet in ("PLT MESH", "HARDWARE"):
         salesperson = c2.selectbox("SALES PERSON (E)", ["Mayur", "Dhiraj", "Deepak", "Akash"])
         client_name = c3.text_input("CLIENT NAME (F)")
         qty = c4.number_input("QTY (K)", min_value=0, step=1)
-        ref_no = st.text_input("PO NO (O)" if selected_sheet == "PLT MESH" else "PI NO (P)", value="NOT ORDERED")
+        ref_no = st.text_input(
+            "PO NO (O)" if selected_sheet == "PLT MESH" else "PI NO (P)",
+            value="NOT ORDERED",
+        )
         if st.form_submit_button(f"Auto-Save to {selected_sheet}", type="primary"):
-            cells = {"A": int(srno), "E": salesperson, "F": client_name.strip().upper(), "G": active_fy, "K": int(qty)}
-            cells["O" if selected_sheet == "PLT MESH" else "P"] = ref_no.strip()
-            save_sheet_entry(selected_sheet, active_fy, {"cells": cells})
-            st.rerun()
+            if not client_name.strip():
+                st.error("Client Name is required.")
+            else:
+                cells = {
+                    "A": int(srno),
+                    "E": salesperson,
+                    "F": client_name.strip().upper(),
+                    "G": active_fy,
+                    "K": int(qty),
+                }
+                cells["O" if selected_sheet == "PLT MESH" else "P"] = ref_no.strip()
+                save_sheet_entry(selected_sheet, active_fy, {"cells": cells})
+                st.success(f"Saved to {selected_sheet} ({active_fy}).")
+                st.rerun()
 
 else:  # GLASS RATE
     with st.form("form_glass_rate", clear_on_submit=True):
@@ -242,21 +332,44 @@ else:  # GLASS RATE
         retail_sqft = c3.number_input("SQFT RATE RETAIL (C)", min_value=0.0, step=1.0)
         proj_sqft = c4.number_input("PROJECT SQFT RATE (D)", min_value=0.0, step=1.0)
         if st.form_submit_button("Auto-Save to GLASS RATE", type="primary"):
-            save_sheet_entry(
-                "GLASS RATE",
-                active_fy,
-                {"cells": {"A": spec.strip().upper(), "B": rate.strip(), "C": float(retail_sqft), "D": float(proj_sqft)}},
-            )
-            st.rerun()
+            if not spec.strip():
+                st.error("GLASS_SPECIFICATION is required.")
+            else:
+                save_sheet_entry(
+                    "GLASS RATE",
+                    active_fy,
+                    {
+                        "cells": {
+                            "A": spec.strip().upper(),
+                            "B": rate.strip(),
+                            "C": float(retail_sqft),
+                            "D": float(proj_sqft),
+                        }
+                    },
+                )
+                st.success(f"Saved to GLASS RATE ({active_fy}).")
+                st.rerun()
 
-# Saved rows preview + exact Excel export
+# ============================================================
+# PREVIEW & ROLLOVER-SAFE EXCEL EXPORT
+# ============================================================
 st.subheader(f"Saved Rows ({selected_sheet})")
 if sheet_entries:
-    preview_rows = [{"id": e["_id"], "fy": e["_fy"], "saved_at": e["_saved_at"], **e.get("cells", {})} for e in sheet_entries]
+    preview_rows = [
+        {"id": e["_id"], "fy": e["_fy"], "saved_at": e["_saved_at"], **e.get("cells", {})}
+        for e in sheet_entries
+    ]
     st.dataframe(pd.DataFrame(preview_rows), use_container_width=True, hide_index=True)
+else:
+    st.caption("No saved rows yet for this sheet.")
 
 if template_file and all_entries:
-    updated_xlsx = write_entries_to_workbook(template_file.getvalue(), all_entries)
+    updated_xlsx = write_entries_to_workbook(
+        template_bytes=template_file.getvalue(),
+        entries=all_entries,
+        source_fy=source_fy.strip() or None,
+        target_fy=active_fy.strip() or None,
+    )
     st.download_button(
         label=f"⬇️ Download Updated ASSIGNMENT SHEET (FY {active_fy}).xlsx",
         data=updated_xlsx,
@@ -265,4 +378,6 @@ if template_file and all_entries:
         type="primary",
     )
 elif not template_file:
-    st.info("Base `ASSIGNMENT SHEET (FY 26-27).xlsx` upload kelyavar tyach sheets madhe exact rows append houn `.xlsx` download hoil.")
+    st.info(
+        "Base `ASSIGNMENT SHEET (FY 26-27).xlsx` upload kelyavar tyach sheets madhe exact rows append houn `.xlsx` download hoil."
+    )
